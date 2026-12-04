@@ -21,6 +21,7 @@ from werkzeug.security import check_password_hash
 auth_bp = Blueprint('auth', __name__)
 _PASSWORD_FLAG_COLUMN_READY = False
 from services.email_template import build_hfg_email_html, email_text
+from services.hash_mail import send_template
 
 
 def _build_hfg_email_template(subject: str, content_html: str, preview_text: str = "") -> str:
@@ -382,33 +383,12 @@ def forgot_password():
 
     # Send OTP email via SMTP2GO
     try:
-        msg = Message(
-            subject='Reset your password | Hash For Gamers',
-            recipients=[vendor_account.email]
+        send_template(
+            'vendor.password_reset_code',
+            [vendor_account.email],
+            {'owner_name': vendor_account.name or 'there', 'code': code, 'expiry_minutes': 10},
+            raise_errors=True,
         )
-        otp_html = f"""
-        <p style="margin:0 0 12px 0;color:#e5e7eb;">Hello <strong>{html.escape(vendor_account.name or 'Cafe owner')}</strong>,</p>
-        <p style="margin:0 0 14px 0;color:#cbd5e1;line-height:1.7;">
-            We received a request to reset your password. Use the code below.
-            It expires in <strong>10 minutes</strong>.
-        </p>
-        <div style="font-size:30px;font-weight:700;letter-spacing:5px;
-                    color:#ffffff;background:#0a1f45;padding:20px;
-                    border-radius:8px;text-align:center;
-                    border:1px solid #1d4ed8;margin:16px 0;">
-                {code}
-        </div>
-        <p style="margin:0;color:#94a3b8;font-size:13px;">
-            If you did not request this, ignore this email. Your password will remain unchanged.
-        </p>
-        """
-        msg.body = email_text(otp_html)
-        msg.html = _build_hfg_email_template(
-            subject=msg.subject,
-            content_html=otp_html,
-            preview_text="Use your verification code to reset your password. Valid for 10 minutes.",
-        )
-        mail.send(msg)
     except Exception as e:
         db.session.rollback()
         return jsonify({'status': 'fail', 'message': f'Failed to send email: {str(e)}'}), 500
