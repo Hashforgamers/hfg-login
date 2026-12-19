@@ -43,3 +43,12 @@ class Config:
     API_SLOW_REQUEST_MS = int(os.getenv("API_SLOW_REQUEST_MS", "120") or 120)
     API_DEFAULT_CACHE_CONTROL = os.getenv("API_DEFAULT_CACHE_CONTROL", "no-store")
     TRUST_PROXY = os.getenv("TRUST_PROXY", "true").lower() in ("true", "1", "t", "yes", "y")
+
+    # Public demo (demo.hashforgamers.com). See docs/PUBLIC_DEMO.md.
+    DEMO_LOGIN_ENABLED = os.getenv("DEMO_LOGIN_ENABLED", "true").lower() in ("true", "1", "t", "yes", "y")
+    DEMO_VENDOR_IDS = os.getenv("DEMO_VENDOR_IDS", "41,98")
+    DEMO_ACCOUNT_ID = os.getenv("DEMO_ACCOUNT_ID", "17")
+    # Shown to every demo visitor; only accepted together with a demo token, never stored.
+    DEMO_OWNER_PIN = os.getenv("DEMO_OWNER_PIN", "0000")
+    DEMO_TOKEN_TTL_MINUTES = int(os.getenv("DEMO_TOKEN_TTL_MINUTES", "120") or 120)
+    DEMO_LOGIN_RATE_LIMIT_PER_HOUR = int(os.getenv("DEMO_LOGIN_RATE_LIMIT_PER_HOUR", "10") or 10)
