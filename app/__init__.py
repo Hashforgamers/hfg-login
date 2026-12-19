@@ -3,6 +3,8 @@ import time
 import uuid
 from flask import Flask, g, request
 from routes.auth_routes import auth_bp
+from routes.demo_routes import demo_bp
+from utils.demo_mode import install_demo_guard
 
 from .config import Config
 import os
@@ -51,6 +53,11 @@ def create_app():
     mail.init_app(app) 
     configure_redis(app)
     app.register_blueprint(auth_bp, url_prefix='/api')  # Prefixing all routes with /api
+    app.register_blueprint(demo_bp, url_prefix='/api')
+    # Demo tokens are read-only everywhere except these auth steps.
+    install_demo_guard(app, allow_write_paths=(
+        '/api/auth/demo-login', '/api/validatePin', '/api/refresh-token', '/api/logout',
+    ))
 
     @app.before_request
     def _start_request_timer():

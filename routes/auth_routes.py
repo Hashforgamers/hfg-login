@@ -4,6 +4,7 @@ import os
 import re
 from flask import Blueprint, request, jsonify, current_app
 from services.auth_services import invalidate_token
+from routes.demo_routes import demo_bearer_token, demo_validate_pin
 from utils.jwt_helper import create_jwt_token, refresh_token, DEFAULT_EXPIRATION_HOURS, _resolve_expiration_hours
 from flask_mail import Message
 from datetime import datetime, timedelta
@@ -240,6 +241,11 @@ def validate_pin():
     if not vendor_id or not pin:
         return jsonify({'status': 'fail', 'message': 'vendor_id and pin are required.'}), 400
 
+    # Public demo: the demo owner PIN is accepted only with a valid demo token.
+    demo_token = demo_bearer_token()
+    if demo_token:
+        return demo_validate_pin(demo_token, vendor_id, pin)
+
     if len(pin) < 4 or len(pin) > 10:
         return jsonify({'status': 'fail', 'message': 'Invalid vendor ID or PIN.'}), 401
 
@@ -293,6 +299,10 @@ def refresh_token_route():
     old_token = auth_header.split(" ", 1)[1].strip()
     if not old_token:
         return jsonify({'status': 'fail', 'message': 'Token is missing or invalid.'}), 401
+
+    if demo_bearer_token():
+        # Demo sessions are short-lived by design and are never extended.
+        return jsonify({'status': 'fail', 'demo': True, 'message': 'Demo session ended. Start the demo again.'}), 401
 
     try:
         token = refresh_token(old_token)
