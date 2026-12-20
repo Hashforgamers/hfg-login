@@ -25,6 +25,7 @@ from sqlalchemy import and_, func
 from utils import jwt_helper
 from utils.demo_mode import (
     DEMO_SCOPE,
+    client_ip,
     demo_account_id,
     demo_allowed_origins,
     demo_vendor_ids,
@@ -45,8 +46,9 @@ def _ttl_minutes() -> int:
 
 
 def _client_ip() -> str:
-    # ProxyFix (TRUST_PROXY) already maps X-Forwarded-For into remote_addr.
-    return (request.remote_addr or "unknown").strip()
+    # ProxyFix (TRUST_PROXY) maps X-Forwarded-For into remote_addr; behind the
+    # dashboard's API proxy the real IP comes in X-Hash-Client-IP (see demo_mode).
+    return client_ip()
 
 
 def _rate_limited(ip: str) -> bool:
