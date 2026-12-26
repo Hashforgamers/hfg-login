@@ -1,6 +1,6 @@
 # models/passwordResetCode.py
 
-import random
+import secrets
 import string
 from datetime import datetime, timedelta
 from app.extension import db
@@ -20,7 +20,7 @@ class PasswordResetCode(db.Model):
 
     @staticmethod
     def generate_code():
-        return ''.join(random.choices(string.digits, k=6))
+        return ''.join(secrets.choice(string.digits) for _ in range(6))
 
     def is_valid(self):
         return not self.is_used and datetime.utcnow() < self.expires_at

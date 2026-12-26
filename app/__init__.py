@@ -5,6 +5,7 @@ from flask import Flask, g, request
 from routes.auth_routes import auth_bp
 from routes.demo_routes import demo_bp
 from utils.demo_mode import install_demo_guard
+from utils.observability import install_observability
 
 from .config import Config
 import os
@@ -107,5 +108,6 @@ def create_app():
     debug_mode = app.config.get("DEBUG_MODE", False)
     log_level = logging.DEBUG if debug_mode else logging.WARNING
     logging.basicConfig(level=log_level, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+    install_observability(app, 'hfg-login', db)
 
     return app

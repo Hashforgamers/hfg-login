@@ -5,8 +5,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 from flask import Flask, request, jsonify, current_app
-from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.security import generate_password_hash
 import time
+
+from utils.passwords import needs_upgrade, verify_password
 
 SOURCE = Path(__file__).resolve().parents[1] / 'routes/auth_routes.py'
 
@@ -14,7 +16,7 @@ SOURCE = Path(__file__).resolve().parents[1] / 'routes/auth_routes.py'
 class LoginTests(unittest.TestCase):
     def setUp(self):
         tree = ast.parse(SOURCE.read_text())
-        functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('login_route','_verify_password')]
+        functions = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'login_route']
         for fn in functions: fn.decorator_list=[]
         self.account = Mock()
         self.account.query.filter.return_value.first.return_value = SimpleNamespace(id=1)
@@ -25,7 +27,7 @@ class LoginTests(unittest.TestCase):
         scope=dict(request=request,jsonify=jsonify,current_app=current_app,time=time,
                    _ensure_password_force_change_column=self.ensure, VendorAccount=self.account,
                    PasswordManager=self.passwords, Vendor=self.vendor, Console=Mock(),func=Mock(),and_=Mock(),
-                   check_password_hash=check_password_hash)
+                   _verify_password=verify_password, needs_upgrade=needs_upgrade)
         exec(compile(ast.Module(body=functions,type_ignores=[]),str(SOURCE),'exec'),scope)
         app=Flask(__name__)
         app.add_url_rule('/api/login',view_func=scope['login_route'],methods=['POST'])

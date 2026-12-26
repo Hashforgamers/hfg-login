@@ -43,7 +43,9 @@ def decode_token(token):
     :raises: Unauthorized if the token is invalid or expired.
     """
     try:
-        decoded_payload = jwt.decode(token, SECRET_KEY, algorithms=['HS256'])
+        # "sub" is an object in our tokens; PyJWT 2.10+ rejects that unless told otherwise,
+        # which made every session renewal fail.
+        decoded_payload = jwt.decode(token, SECRET_KEY, algorithms=['HS256'], options={'verify_sub': False})
         return decoded_payload
     except jwt.ExpiredSignatureError:
         raise Unauthorized("Token has expired.")
@@ -106,6 +108,8 @@ def refresh_token(old_token, expiration_hours=None):
     """
     decoded_payload = decode_token(old_token)
     identity = decoded_payload.get('sub')
-    if identity is None:
+    # Only owner tokens from this service are renewed here. Staff, gamer and one-purpose
+    # tokens carry a scope that a renewed copy would lose.
+    if not isinstance(identity, dict) or decoded_payload.get('scope'):
         raise Unauthorized("Invalid token payload.")
     return create_jwt_token(identity=identity, expiration_hours=expiration_hours)
