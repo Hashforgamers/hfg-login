@@ -8,7 +8,7 @@ from flask import Flask
 
 
 def _module():
-    for name in ("app.services.observability", "services.observability", "utils.observability"):
+    for name in ("utils.observability", "services.observability", "app.services.observability"):
         try:
             return importlib.import_module(name)
         except ModuleNotFoundError:

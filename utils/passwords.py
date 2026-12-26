@@ -8,14 +8,18 @@ would stop those owners from signing in.
 """
 import hmac
 import os
+from functools import lru_cache
 
-from argon2 import PasswordHasher
-from argon2.exceptions import Argon2Error, InvalidHashError
 from werkzeug.security import check_password_hash
 
 HASH_PREFIXES = ("$argon2", "pbkdf2:", "scrypt:")
-# OWASP minimum for Argon2id; 19 MiB per check fits a small Render instance.
-_HASHER = PasswordHasher(memory_cost=19456, time_cost=2, parallelism=1)
+
+
+@lru_cache(maxsize=1)
+def _hasher():
+    from argon2 import PasswordHasher  # loaded only when a hash is read or written
+    # OWASP minimum for Argon2id; 19 MiB per check fits a small Render instance.
+    return PasswordHasher(memory_cost=19456, time_cost=2, parallelism=1)
 
 
 def is_hashed(stored) -> bool:
@@ -28,8 +32,8 @@ def verify_password(stored, provided) -> bool:
     stored, provided = str(stored), str(provided)
     if stored.startswith("$argon2"):
         try:
-            return _HASHER.verify(stored, provided)
-        except (Argon2Error, InvalidHashError):
+            return _hasher().verify(stored, provided)
+        except Exception:
             return False
     if not is_hashed(stored):
         return hmac.compare_digest(stored.encode(), provided.encode())
@@ -44,11 +48,11 @@ def argon2_enabled() -> bool:
 
 
 def password_for_storage(value: str) -> str:
-    return _HASHER.hash(value) if argon2_enabled() else value
+    return _hasher().hash(value) if argon2_enabled() else value
 
 
 def needs_upgrade(stored) -> bool:
     """True when a password that was just checked should be stored again as Argon2id."""
     if not stored or not argon2_enabled():
         return False
-    return not str(stored).startswith("$argon2") or _HASHER.check_needs_rehash(str(stored))
+    return not str(stored).startswith("$argon2") or _hasher().check_needs_rehash(str(stored))
