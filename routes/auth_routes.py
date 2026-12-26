@@ -2,9 +2,11 @@ import time
 import html
 import os
 import re
-from flask import Blueprint, request, jsonify, current_app
+from flask import Blueprint, g, request, jsonify, current_app
 from services.auth_services import invalidate_token
 from routes.demo_routes import demo_bearer_token, demo_validate_pin
+from utils.passwords import needs_upgrade, password_for_storage, verify_password as _verify_password
+from utils.rate_limit import limit_failures
 from utils.jwt_helper import create_jwt_token, refresh_token, DEFAULT_EXPIRATION_HOURS, _resolve_expiration_hours
 from flask_mail import Message
 from datetime import datetime, timedelta
@@ -50,15 +52,31 @@ def _ensure_password_force_change_column() -> None:
         current_app.logger.warning("password_manager.must_change_password ensure failed: %s", exc)
 
 
-def _verify_password(stored_password: str, provided_password: str) -> bool:
-    if not stored_password:
-        return False
-    if stored_password == provided_password:
-        return True
+def _vendor_password_rows(account_id):
+    return (
+        PasswordManager.query
+        .join(
+            Vendor,
+            and_(
+                Vendor.id == PasswordManager.parent_id,
+                PasswordManager.parent_type == 'vendor'
+            )
+        )
+        .filter(Vendor.account_id == account_id)
+        .all()
+    )
+
+
+def _upgrade_password(account_id, password: str) -> None:
+    """Store a password that was just checked as Argon2id. A failure keeps the old value."""
     try:
-        return check_password_hash(stored_password, provided_password)
+        for row in _vendor_password_rows(account_id):
+            if _verify_password(row.password, password):
+                row.password = password_for_storage(password)
+        db.session.commit()
     except Exception:
-        return False
+        db.session.rollback()
+        current_app.logger.warning("password upgrade failed", exc_info=True)
 
 
 def _verify_pin(stored_pin: str, provided_pin: str) -> bool:
@@ -124,6 +142,7 @@ def auth_health():
         }), 500
 
 @auth_bp.route('/login', methods=['POST'])
+@limit_failures('login', 'email', window=900, per_network=10, overall=50)
 def login_route():
     started_at = time.perf_counter()
     data = request.get_json(silent=True) or {}
@@ -177,6 +196,9 @@ def login_route():
             'email': email,
         }), 200
 
+    if needs_upgrade(stored_password):
+        _upgrade_password(vendor_account.id, password)
+
     vendor_rows = (
         Vendor.query
         .outerjoin(
@@ -227,6 +249,7 @@ def login_route():
     return response, 200
 
 @auth_bp.route('/validatePin', methods=['POST'])
+@limit_failures('pin', 'vendor_id', window=900, per_network=15, overall=60)
 def validate_pin():
     started_at = time.perf_counter()
     data = request.get_json(silent=True) or {}
@@ -356,6 +379,7 @@ def logout_route():
 # Body: { "email": "vendor@example.com" }
 # ─────────────────────────────────────────────────────────────
 @auth_bp.route('/forgot-password', methods=['POST'])
+@limit_failures('reset-email', 'email', window=3600, overall=5, count_all=True)
 def forgot_password():
     data  = request.get_json()
     email = data.get('email', '').strip().lower()
@@ -415,6 +439,7 @@ def forgot_password():
 # Body: { "email": "vendor@example.com", "code": "123456" }
 # ─────────────────────────────────────────────────────────────
 @auth_bp.route('/verify-reset-code', methods=['POST'])
+@limit_failures('reset-code', 'email', window=600, overall=10)
 def verify_reset_code():
     data  = request.get_json()
     email = data.get('email', '').strip().lower()
@@ -425,6 +450,7 @@ def verify_reset_code():
 
     vendor_account = VendorAccount.query.filter_by(email=email).first()
     if not vendor_account:
+        g.auth_failed = True
         return jsonify({'status': 'fail', 'message': 'Invalid email or code.'}), 400
 
     reset_entry = (
@@ -435,6 +461,7 @@ def verify_reset_code():
     )
 
     if not reset_entry or not reset_entry.is_valid():
+        g.auth_failed = True
         return jsonify({
             'status' : 'fail',
             'message': 'Invalid or expired code. Please request a new one.'
@@ -453,6 +480,7 @@ def verify_reset_code():
 #         "new_password": "...", "confirm_password": "..." }
 # ─────────────────────────────────────────────────────────────
 @auth_bp.route('/reset-password', methods=['POST'])
+@limit_failures('reset-code', 'email', window=600, overall=10)
 def reset_password():
     _ensure_password_force_change_column()
     data             = request.get_json()
@@ -472,6 +500,7 @@ def reset_password():
 
     vendor_account = VendorAccount.query.filter_by(email=email).first()
     if not vendor_account:
+        g.auth_failed = True
         return jsonify({'status': 'fail', 'message': 'Invalid request.'}), 400
 
     reset_entry = (
@@ -482,6 +511,7 @@ def reset_password():
     )
 
     if not reset_entry or not reset_entry.is_valid():
+        g.auth_failed = True
         return jsonify({
             'status' : 'fail',
             'message': 'Invalid or expired code. Please start over.'
@@ -495,9 +525,8 @@ def reset_password():
             parent_type = 'vendor'
         ).first()
         if pm:
-            pm.password = new_password   # plain text to match your current system
+            pm.password = password_for_storage(new_password)
             pm.must_change_password = False
-            # ↑ Once you add hashing: generate_password_hash(new_password)
 
     reset_entry.is_used = True
     db.session.commit()
@@ -509,6 +538,7 @@ def reset_password():
 
 
 @auth_bp.route('/change-password', methods=['POST'])
+@limit_failures('login', 'email', window=900, per_network=10, overall=50)
 def change_password():
     _ensure_password_force_change_column()
     data = request.get_json(silent=True) or {}
@@ -538,18 +568,7 @@ def change_password():
     if not vendor_account:
         return jsonify({'status': 'fail', 'message': 'Invalid credentials.'}), 401
 
-    rows = (
-        PasswordManager.query
-        .join(
-            Vendor,
-            and_(
-                Vendor.id == PasswordManager.parent_id,
-                PasswordManager.parent_type == 'vendor'
-            )
-        )
-        .filter(Vendor.account_id == vendor_account.id)
-        .all()
-    )
+    rows = _vendor_password_rows(vendor_account.id)
     if not rows:
         return jsonify({'status': 'fail', 'message': 'Invalid credentials.'}), 401
 
@@ -557,7 +576,7 @@ def change_password():
         return jsonify({'status': 'fail', 'message': 'Current password is incorrect.'}), 401
 
     for row in rows:
-        row.password = new_password
+        row.password = password_for_storage(new_password)
         row.must_change_password = False
 
     db.session.commit()
